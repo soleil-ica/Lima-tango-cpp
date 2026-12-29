@@ -53,7 +53,7 @@ void MyTask::load_config_file(lima::Ufxc::Camera* cam, const std::string& file_n
 // ============================================================================
 // Process the message queue of the Task
 // ============================================================================    
-void MyTask::process_message(yat::Message& msg) throw(Tango::DevFailed)
+void MyTask::process_message(yat::Message& msg)
 {
 	try
 	{

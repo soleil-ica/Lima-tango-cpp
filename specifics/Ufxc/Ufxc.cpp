@@ -72,17 +72,17 @@ namespace Ufxc_ns
 //
 //-----------------------------------------------------------------------------
 Ufxc::Ufxc(Tango::DeviceClass *cl, string &s)
-:Tango::Device_4Impl(cl, s.c_str())
+:Tango::Device_4Impl(cl, s.c_str()), m_camera(NULL), m_dim(this)
 {
 	init_device();
 }
 Ufxc::Ufxc(Tango::DeviceClass *cl, const char *s)
-:Tango::Device_4Impl(cl, s)
+:Tango::Device_4Impl(cl, s), m_camera(NULL), m_dim(this)
 {
 	init_device();
 }
 Ufxc::Ufxc(Tango::DeviceClass *cl, const char *s, const char *d)
-:Tango::Device_4Impl(cl, s, d)
+:Tango::Device_4Impl(cl, s, d), m_camera(NULL), m_dim(this)
 {
 	init_device();
 }
@@ -101,16 +101,16 @@ void Ufxc::delete_device()
 	DELETE_SCALAR_ATTRIBUTE(attr_detectorTemperature_read);
 	DELETE_SCALAR_ATTRIBUTE(attr_thresholdLow_read);
 	DELETE_SCALAR_ATTRIBUTE(attr_thresholdHigh_read);
-	DELETE_SCALAR_ATTRIBUTE(attr_thresholdLow1_read);
-	DELETE_SCALAR_ATTRIBUTE(attr_thresholdHigh1_read);
-	DELETE_SCALAR_ATTRIBUTE(attr_thresholdLow2_read);
-	DELETE_SCALAR_ATTRIBUTE(attr_thresholdHigh2_read);
 	DELETE_SCALAR_ATTRIBUTE(attr_geometricalCorrection_read);
 	DELETE_DEVSTRING_ATTRIBUTE(attr_currentAlias_read);
 	DELETE_DEVSTRING_ATTRIBUTE(attr_currentConfigFile_read);
 	DELETE_DEVSTRING_ATTRIBUTE(attr_countingMode_read);
     
 	//	Delete device allocated objects
+    m_dim.dynamic_attributes_manager().remove_attributes();
+
+    m_threshold_read_map.clear();
+	m_threshold_idx_map.clear();
 
 	INFO_STREAM << "Remove the inner-appender." << endl;
     yat4tango::InnerAppender::release(this);
@@ -142,6 +142,7 @@ void Ufxc::init_device()
 
 	// Initialise variables to default values
 	//--------------------------------------------
+	m_camera = NULL;
 	get_device_property();
 
 	CREATE_DEVSTRING_ATTRIBUTE(attr_libVersion_read, MAX_ATTRIBUTE_STRING_LENGTH);
@@ -150,10 +151,6 @@ void Ufxc::init_device()
 	CREATE_SCALAR_ATTRIBUTE(attr_detectorTemperature_read);
 	CREATE_SCALAR_ATTRIBUTE(attr_thresholdLow_read);
 	CREATE_SCALAR_ATTRIBUTE(attr_thresholdHigh_read);
-	CREATE_SCALAR_ATTRIBUTE(attr_thresholdLow1_read);
-	CREATE_SCALAR_ATTRIBUTE(attr_thresholdHigh1_read);
-	CREATE_SCALAR_ATTRIBUTE(attr_thresholdLow2_read);
-	CREATE_SCALAR_ATTRIBUTE(attr_thresholdHigh2_read);
 	CREATE_SCALAR_ATTRIBUTE(attr_geometricalCorrection_read);
 	CREATE_DEVSTRING_ATTRIBUTE(attr_currentAlias_read, 255);
 	CREATE_DEVSTRING_ATTRIBUTE(attr_currentConfigFile_read, 255);
@@ -181,6 +178,9 @@ void Ufxc::init_device()
 
 		//- get camera to specific detector
 		m_camera = &(m_hw->getCamera());
+
+		//Threshold attributes creation
+		create_threshold_attributes();
 	}
 	catch(Exception& e)
 	{
@@ -314,12 +314,6 @@ void Ufxc::get_device_property()
 	dev_prop.push_back(Tango::DbDatum("DetectorConfigFiles"));
 	dev_prop.push_back(Tango::DbDatum("ConfigIpAddress"));
 	dev_prop.push_back(Tango::DbDatum("ConfigPort"));
-	dev_prop.push_back(Tango::DbDatum("SFP1IpAddress"));
-	dev_prop.push_back(Tango::DbDatum("SFP1Port"));
-	dev_prop.push_back(Tango::DbDatum("SFP2IpAddress"));
-	dev_prop.push_back(Tango::DbDatum("SFP2Port"));
-	dev_prop.push_back(Tango::DbDatum("SFP3IpAddress"));
-	dev_prop.push_back(Tango::DbDatum("SFP3Port"));
 	dev_prop.push_back(Tango::DbDatum("Timeout"));
 	dev_prop.push_back(Tango::DbDatum("MemorizedThresholdLow"));
 	dev_prop.push_back(Tango::DbDatum("MemorizedThresholdHigh"));
@@ -329,6 +323,7 @@ void Ufxc::get_device_property()
 	dev_prop.push_back(Tango::DbDatum("MemorizedCountingMode"));
 	dev_prop.push_back(Tango::DbDatum("SFPMTU"));
 	dev_prop.push_back(Tango::DbDatum("UfxcModel"));
+	dev_prop.push_back(Tango::DbDatum("SFPCount"));
 
 	//	Call database and extract values
 	//--------------------------------------------
@@ -382,72 +377,6 @@ void Ufxc::get_device_property()
 	}
 	//	And try to extract ConfigPort value from database
 	if (dev_prop[i].is_empty()==false)	dev_prop[i]  >>  configPort;
-
-	//	Try to initialize SFP1IpAddress from class property
-	cl_prop = ds_class->get_class_property(dev_prop[++i].name);
-	if (cl_prop.is_empty()==false)	cl_prop  >>  sFP1IpAddress;
-	else {
-		//	Try to initialize SFP1IpAddress from default device value
-		def_prop = ds_class->get_default_device_property(dev_prop[i].name);
-		if (def_prop.is_empty()==false)	def_prop  >>  sFP1IpAddress;
-	}
-	//	And try to extract SFP1IpAddress value from database
-	if (dev_prop[i].is_empty()==false)	dev_prop[i]  >>  sFP1IpAddress;
-
-	//	Try to initialize SFP1Port from class property
-	cl_prop = ds_class->get_class_property(dev_prop[++i].name);
-	if (cl_prop.is_empty()==false)	cl_prop  >>  sFP1Port;
-	else {
-		//	Try to initialize SFP1Port from default device value
-		def_prop = ds_class->get_default_device_property(dev_prop[i].name);
-		if (def_prop.is_empty()==false)	def_prop  >>  sFP1Port;
-	}
-	//	And try to extract SFP1Port value from database
-	if (dev_prop[i].is_empty()==false)	dev_prop[i]  >>  sFP1Port;
-
-	//	Try to initialize SFP2IpAddress from class property
-	cl_prop = ds_class->get_class_property(dev_prop[++i].name);
-	if (cl_prop.is_empty()==false)	cl_prop  >>  sFP2IpAddress;
-	else {
-		//	Try to initialize SFP2IpAddress from default device value
-		def_prop = ds_class->get_default_device_property(dev_prop[i].name);
-		if (def_prop.is_empty()==false)	def_prop  >>  sFP2IpAddress;
-	}
-	//	And try to extract SFP2IpAddress value from database
-	if (dev_prop[i].is_empty()==false)	dev_prop[i]  >>  sFP2IpAddress;
-
-	//	Try to initialize SFP2Port from class property
-	cl_prop = ds_class->get_class_property(dev_prop[++i].name);
-	if (cl_prop.is_empty()==false)	cl_prop  >>  sFP2Port;
-	else {
-		//	Try to initialize SFP2Port from default device value
-		def_prop = ds_class->get_default_device_property(dev_prop[i].name);
-		if (def_prop.is_empty()==false)	def_prop  >>  sFP2Port;
-	}
-	//	And try to extract SFP2Port value from database
-	if (dev_prop[i].is_empty()==false)	dev_prop[i]  >>  sFP2Port;
-
-	//	Try to initialize SFP3IpAddress from class property
-	cl_prop = ds_class->get_class_property(dev_prop[++i].name);
-	if (cl_prop.is_empty()==false)	cl_prop  >>  sFP3IpAddress;
-	else {
-		//	Try to initialize SFP3IpAddress from default device value
-		def_prop = ds_class->get_default_device_property(dev_prop[i].name);
-		if (def_prop.is_empty()==false)	def_prop  >>  sFP3IpAddress;
-	}
-	//	And try to extract SFP3IpAddress value from database
-	if (dev_prop[i].is_empty()==false)	dev_prop[i]  >>  sFP3IpAddress;
-
-	//	Try to initialize SFP3Port from class property
-	cl_prop = ds_class->get_class_property(dev_prop[++i].name);
-	if (cl_prop.is_empty()==false)	cl_prop  >>  sFP3Port;
-	else {
-		//	Try to initialize SFP3Port from default device value
-		def_prop = ds_class->get_default_device_property(dev_prop[i].name);
-		if (def_prop.is_empty()==false)	def_prop  >>  sFP3Port;
-	}
-	//	And try to extract SFP3Port value from database
-	if (dev_prop[i].is_empty()==false)	dev_prop[i]  >>  sFP3Port;
 
 	//	Try to initialize Timeout from class property
 	cl_prop = ds_class->get_class_property(dev_prop[++i].name);
@@ -548,29 +477,47 @@ void Ufxc::get_device_property()
 	//	And try to extract UfxcModel value from database
 	if (dev_prop[i].is_empty()==false)	dev_prop[i]  >>  ufxcModel;
 
-
-
 	//	End of Automatic code generation
 	//------------------------------------------------------------------
 	PropertyHelper::create_property_if_empty(this, dev_prop, "False", "AutoLoad");
 	PropertyHelper::create_property_if_empty(this, dev_prop, "ALIAS;PATH_AND_FILE_NAME", "DetectorConfigFiles");	
-	PropertyHelper::create_property_if_empty(this, dev_prop, "1500", "SFPMTU");
-	PropertyHelper::create_property_if_empty(this, dev_prop, "127.0.0.1", "ConfigIpAddress");
-	PropertyHelper::create_property_if_empty(this, dev_prop, "0", "ConfigPort");
-	PropertyHelper::create_property_if_empty(this, dev_prop, "127.0.0.1", "SFP1IpAddress");
-	PropertyHelper::create_property_if_empty(this, dev_prop, "0", "SFP1Port");
-	PropertyHelper::create_property_if_empty(this, dev_prop, "127.0.0.1", "SFP2IpAddress");
-	PropertyHelper::create_property_if_empty(this, dev_prop, "0", "SFP2Port");
-	PropertyHelper::create_property_if_empty(this, dev_prop, "127.0.0.1", "SFP3IpAddress");
-	PropertyHelper::create_property_if_empty(this, dev_prop, "0", "SFP3Port");
-	PropertyHelper::create_property_if_empty(this, dev_prop, "0", "Timeout");
-	PropertyHelper::create_property_if_empty(this, dev_prop, "U2C", "UfxcModel");
 	PropertyHelper::create_property_if_empty(this, dev_prop, "0", "MemorizedThresholdLow");
 	PropertyHelper::create_property_if_empty(this, dev_prop, "0", "MemorizedThresholdHigh");
 	PropertyHelper::create_property_if_empty(this, dev_prop, "0", "MemorizedTriggerAcquisitionFrequency");
 	PropertyHelper::create_property_if_empty(this, dev_prop, "False", "MemorizedGeometricalCorrection");
 	PropertyHelper::create_property_if_empty(this, dev_prop, "STANDARD", "MemorizedCountingMode");
+	PropertyHelper::create_property_if_empty(this, dev_prop, "127.0.0.1", "ConfigIpAddress");
+	PropertyHelper::create_property_if_empty(this, dev_prop, "0", "ConfigPort");
+	PropertyHelper::create_property_if_empty(this, dev_prop, "0", "Timeout");
+	PropertyHelper::create_property_if_empty(this, dev_prop, "1500", "SFPMTU");
+	PropertyHelper::create_property_if_empty(this, dev_prop, "U2C", "UfxcModel");
+
+	Tango::DevUShort sfp_count = ufxcModel == "U8DEM" ? 3 : 1;
+	Tango::DbDatum& sfp_count_property = dev_prop.back();
+	if (sfp_count_property.is_empty())
+		PropertyHelper::create_property_if_empty(this, dev_prop, std::to_string(sfp_count), "SFPCount");
+	else if (!(sfp_count_property >> sfp_count))
+		sfp_count = 0; // The factory reports an invalid SFPCount.
+
+	if (Tango::Util::instance()->_UseDb && sfp_count > 0)
+	{
+		Tango::DbData sfp_properties;
+		for (unsigned long link = 1; link <= sfp_count; ++link)
+		{
+			const std::string prefix = "SFP" + std::to_string(link);
+			sfp_properties.push_back(Tango::DbDatum(prefix + "IpAddress"));
+			sfp_properties.push_back(Tango::DbDatum(prefix + "Port"));
+		}
+		get_db_device()->get_property(sfp_properties);
+		for (unsigned long link = 1; link <= sfp_count; ++link)
+		{
+			const std::string prefix = "SFP" + std::to_string(link);
+			PropertyHelper::create_property_if_empty(this, sfp_properties, "127.0.0.1", prefix + "IpAddress");
+			PropertyHelper::create_property_if_empty(this, sfp_properties, "0", prefix + "Port");
+		}
+	}
 }
+
 //+----------------------------------------------------------------------------
 //
 // method : 		Ufxc::always_executed_hook()
@@ -1071,156 +1018,6 @@ void Ufxc::read_currentConfigFile(Tango::Attribute &attr)
 	}
 }
 
-
-//+----------------------------------------------------------------------------
-//
-// method : 		Ufxc::read_thresholdLow1
-// 
-// description : 	Extract real attribute values for thresholdLow1 acquisition result.
-//
-//-----------------------------------------------------------------------------
-void Ufxc::read_thresholdLow1(Tango::Attribute &attr)
-{
-	DEBUG_STREAM << "Ufxc::read_thresholdLow1(Tango::Attribute &attr) entering... " << endl;
-
-	yat::AutoMutex<> _lock(ControlFactory::instance().get_global_mutex());
-	try
-	{
-		unsigned long thr = 0;
-		m_camera->get_threshold_Low1(thr);
-		*attr_thresholdLow1_read = thr;
-		attr.set_value(attr_thresholdLow1_read);
-	}
-	catch(Exception& e)
-	{
-		ERROR_STREAM << e.getErrMsg() << endl;
-		//- throw exception
-		THROW_DEVFAILED("TANGO_DEVICE_ERROR",
-						e.getErrMsg().c_str(),
-						"Ufxc::read_thresholdLow1");
-	}
-	catch(Tango::DevFailed& df)
-	{
-		ERROR_STREAM << df << endl;
-		//- rethrow exception
-		RETHROW_DEVFAILED(df,
-						"TANGO_DEVICE_ERROR",
-						string(df.errors[0].desc).c_str(),
-						"Ufxc::read_thresholdLow1");
-	}
-}
-
-//+----------------------------------------------------------------------------
-//
-// method : 		Ufxc::read_thresholdHigh1
-// 
-// description : 	Extract real attribute values for thresholdHigh1 acquisition result.
-//
-//-----------------------------------------------------------------------------
-void Ufxc::read_thresholdHigh1(Tango::Attribute &attr)
-{
-	DEBUG_STREAM << "Ufxc::read_thresholdHigh1(Tango::Attribute &attr) entering... " << endl;
-	yat::AutoMutex<> _lock(ControlFactory::instance().get_global_mutex());
-	try
-	{
-		unsigned long thr = 0;
-		m_camera->get_threshold_High1(thr);
-		*attr_thresholdHigh1_read = thr;
-		attr.set_value(attr_thresholdHigh1_read);
-	}
-	catch(Exception& e)
-	{
-		ERROR_STREAM << e.getErrMsg() << endl;
-		//- throw exception
-		THROW_DEVFAILED("TANGO_DEVICE_ERROR",
-						e.getErrMsg().c_str(),
-						"Ufxc::read_thresholdHigh1");
-	}
-	catch(Tango::DevFailed& df)
-	{
-		ERROR_STREAM << df << endl;
-		//- rethrow exception
-		RETHROW_DEVFAILED(df,
-						"TANGO_DEVICE_ERROR",
-						string(df.errors[0].desc).c_str(),
-						"Ufxc::read_thresholdHigh1");
-	}
-}
-
-//+----------------------------------------------------------------------------
-//
-// method : 		Ufxc::read_thresholdLow2
-// 
-// description : 	Extract real attribute values for thresholdLow2 acquisition result.
-//
-//-----------------------------------------------------------------------------
-void Ufxc::read_thresholdLow2(Tango::Attribute &attr)
-{
-	DEBUG_STREAM << "Ufxc::read_thresholdLow2(Tango::Attribute &attr) entering... " << endl;
-	yat::AutoMutex<> _lock(ControlFactory::instance().get_global_mutex());
-	try
-	{
-		unsigned long thr = 0;
-		m_camera->get_threshold_Low2(thr);
-		*attr_thresholdLow2_read = thr;
-		attr.set_value(attr_thresholdLow2_read);
-	}
-	catch(Exception& e)
-	{
-		ERROR_STREAM << e.getErrMsg() << endl;
-		//- throw exception
-		THROW_DEVFAILED("TANGO_DEVICE_ERROR",
-						e.getErrMsg().c_str(),
-						"Ufxc::read_thresholdLow2");
-	}
-	catch(Tango::DevFailed& df)
-	{
-		ERROR_STREAM << df << endl;
-		//- rethrow exception
-		RETHROW_DEVFAILED(df,
-						"TANGO_DEVICE_ERROR",
-						string(df.errors[0].desc).c_str(),
-						"Ufxc::read_thresholdLow2");
-	}
-}
-
-//+----------------------------------------------------------------------------
-//
-// method : 		Ufxc::read_thresholdHigh2
-// 
-// description : 	Extract real attribute values for thresholdHigh2 acquisition result.
-//
-//-----------------------------------------------------------------------------
-void Ufxc::read_thresholdHigh2(Tango::Attribute &attr)
-{
-	DEBUG_STREAM << "Ufxc::read_thresholdHigh2(Tango::Attribute &attr) entering... " << endl;
-	yat::AutoMutex<> _lock(ControlFactory::instance().get_global_mutex());
-	try
-	{
-		unsigned long thr = 0;
-		m_camera->get_threshold_High2(thr);
-		*attr_thresholdHigh2_read = thr;
-		attr.set_value(attr_thresholdHigh2_read);
-	}
-	catch(Exception& e)
-	{
-		ERROR_STREAM << e.getErrMsg() << endl;
-		//- throw exception
-		THROW_DEVFAILED("TANGO_DEVICE_ERROR",
-						e.getErrMsg().c_str(),
-						"Ufxc::read_thresholdHigh2");
-	}
-	catch(Tango::DevFailed& df)
-	{
-		ERROR_STREAM << df << endl;
-		//- rethrow exception
-		RETHROW_DEVFAILED(df,
-						"TANGO_DEVICE_ERROR",
-						string(df.errors[0].desc).c_str(),
-						"Ufxc::read_thresholdHigh2");
-	}
-}
-
 //+----------------------------------------------------------------------------
 //
 // method : 		Ufxc::read_thresholdLow
@@ -1261,9 +1058,18 @@ void Ufxc::write_thresholdLow(Tango::WAttribute &attr)
 	yat::AutoMutex<> _lock(ControlFactory::instance().get_global_mutex());
 	try
 	{
+		if (m_camera == NULL)
+		{
+			THROW_DEVFAILED("TANGO_DEVICE_ERROR",
+							"Ufxc camera is not available",
+							"Ufxc::write_thresholdLow");
+		}
 		attr.get_write_value(attr_thresholdLow_write);
-		m_camera->set_threshold_Low1(attr_thresholdLow_write);
-		m_camera->set_threshold_Low2(attr_thresholdLow_write);
+		yat::uint8 nb_chips = lima::Ufxc::Camera::get_detector_chips_count(ufxcModel);
+		for(int i=0 ; i<nb_chips ; i++ )
+		{
+			m_camera->set_threshold_Low(i, attr_thresholdLow_write);
+		}
 		PropertyHelper::set_property(this, "MemorizedThresholdLow", attr_thresholdLow_write);
 	}
 	catch(Exception& e)
@@ -1325,9 +1131,18 @@ void Ufxc::write_thresholdHigh(Tango::WAttribute &attr)
 	yat::AutoMutex<> _lock(ControlFactory::instance().get_global_mutex());
 	try
 	{
+		if (m_camera == NULL)
+		{
+			THROW_DEVFAILED("TANGO_DEVICE_ERROR",
+							"Ufxc camera is not available",
+							"Ufxc::write_thresholdHigh");
+		}
 		attr.get_write_value(attr_thresholdHigh_write);
-		m_camera->set_threshold_High1(attr_thresholdHigh_write);
-		m_camera->set_threshold_High2(attr_thresholdHigh_write);
+		yat::uint8 nb_chips = lima::Ufxc::Camera::get_detector_chips_count(ufxcModel);
+		for(int i=0 ; i<nb_chips ; i++ )
+		{
+			m_camera->set_threshold_High(i, attr_thresholdHigh_write);
+		}
 		PropertyHelper::set_property(this, "MemorizedThresholdHigh", attr_thresholdHigh_write);
 	}
 	catch(Exception& e)
@@ -1359,6 +1174,12 @@ void Ufxc::write_thresholdHigh(Tango::WAttribute &attr)
 void Ufxc::read_detectorTemperature(Tango::Attribute &attr)
 {
 	DEBUG_STREAM << "Ufxc::read_detectorTemperature(Tango::Attribute &attr) entering... " << endl;
+	if (ufxcModel == DETECTOR_TYPE_U8DEM)
+	{
+		attr.set_quality(Tango::ATTR_INVALID);
+		return;
+	}
+
 	yat::AutoMutex<> _lock(ControlFactory::instance().get_global_mutex());
 	try
 	{
@@ -1600,5 +1421,123 @@ void Ufxc::manage_lima_exception(lima::Exception & in_exception, const std::stri
                                    in_caller_method_name.c_str());
 }
 
+
+void Ufxc::create_threshold_attributes()
+{
+	int nb_chips = lima::Ufxc::Camera::get_detector_chips_count(ufxcModel);
+	INFO_STREAM << "Create dynamic attributes for " << nb_chips << " chips." << std::endl;
+	for (int j = 0; j < nb_chips; j++)
+	{
+		std::stringstream ssThresholdLow;
+		ssThresholdLow << "thresholdLow" << j+1;
+
+        yat4tango::DynamicAttributeReadCallback read_low_method = yat4tango::DynamicAttributeReadCallback::instanciate(*this, &Ufxc::read_threshold_low_i);
+		create_threshold_attribute(ssThresholdLow.str(), j, read_low_method);
+
+		std::stringstream ssThresholdHigh;
+		ssThresholdHigh << "thresholdHigh" << j+1;
+
+        yat4tango::DynamicAttributeReadCallback read_high_method = yat4tango::DynamicAttributeReadCallback::instanciate(*this, &Ufxc::read_threshold_high_i);
+		create_threshold_attribute(ssThresholdHigh.str(), j, read_high_method);
+	}
+}
+
+void Ufxc::create_threshold_attribute(const string& name, const size_t& index, yat4tango::DynamicAttributeReadCallback& read_method)
+{
+	m_threshold_read_map[name] = 0;
+	m_threshold_idx_map[name] = index;
+
+	INFO_STREAM << "\t- Create dynamic attribute [" << name << "]" << std::endl;
+	yat4tango::DynamicAttributeInfo dai;
+	dai.dev = this;
+
+	//- specify the dyn. attr.  name & label
+	dai.tai.name = name;
+	dai.tai.label = name;
+
+	//- describe the dynamic attr we want...
+	dai.tai.data_type = Tango::DEV_ULONG;
+	dai.tai.data_format = Tango::SCALAR;
+	dai.tai.writable = Tango::READ;
+	dai.tai.disp_level = Tango::EXPERT;
+	dai.tai.unit = "DAC";
+	dai.tai.standard_unit = "DAC";
+	dai.tai.display_unit = "DAC";
+	dai.tai.format = "%u";
+	dai.tai.description = "Read the chip threshold in DAC counts";
+
+	//- instanciate the read callback (called when the dyn. attr. is read)
+	dai.rcb = read_method;
+
+	//- add the dyn. attr. to the device
+	m_dim.dynamic_attributes_manager().add_attribute(dai);
+}
+
+void Ufxc::read_threshold_low_i(yat4tango::DynamicAttributeReadCallbackData &cbd)
+{
+	DEBUG_STREAM << "Ufxc::read_threshold_low_i(Tango::Attribute &attr) entering... " << endl;
+
+	yat::AutoMutex<> _lock(ControlFactory::instance().get_global_mutex());
+	try
+	{
+		if (m_camera == NULL)
+		{
+			THROW_DEVFAILED("TANGO_DEVICE_ERROR",
+							"Ufxc camera is not available",
+							"Ufxc::read_threshold_low_i");
+		}
+		const std::string& name = cbd.dya->get_name();
+		unsigned long thr = 0;
+		m_camera->get_threshold_Low(m_threshold_idx_map.at(name), thr);
+		Tango::DevULong& threshold_read = m_threshold_read_map.at(name);
+		threshold_read = static_cast<Tango::DevULong>(thr);
+		cbd.tga->set_value(&threshold_read);
+	}
+	catch(Exception& e)
+	{
+		manage_lima_exception(e, "Ufxc::read_threshold_low_i");
+	}
+	catch(Tango::DevFailed& df)
+	{
+		ERROR_STREAM << df << endl;
+		RETHROW_DEVFAILED(df, "TANGO_DEVICE_ERROR",
+						string(df.errors[0].desc).c_str(),
+						"Ufxc::read_threshold_low_i");
+	}
+}
+
+
+void Ufxc::read_threshold_high_i(yat4tango::DynamicAttributeReadCallbackData &cbd)
+{
+	DEBUG_STREAM << "Ufxc::read_threshold_high_i(Tango::Attribute &attr) entering... " << endl;
+
+	yat::AutoMutex<> _lock(ControlFactory::instance().get_global_mutex());
+	try
+	{
+		if (m_camera == NULL)
+		{
+			THROW_DEVFAILED("TANGO_DEVICE_ERROR",
+							"Ufxc camera is not available",
+							"Ufxc::read_threshold_high_i");
+		}
+		const std::string& name = cbd.dya->get_name();
+		unsigned long thr = 0;
+		m_camera->get_threshold_High(m_threshold_idx_map.at(name), thr);
+		Tango::DevULong& threshold_read = m_threshold_read_map.at(name);
+		threshold_read = static_cast<Tango::DevULong>(thr);
+		cbd.tga->set_value(&threshold_read);
+	}
+	catch(Exception& e)
+	{
+		manage_lima_exception(e, "Ufxc::read_threshold_high_i");
+	}
+	catch(Tango::DevFailed& df)
+	{
+		ERROR_STREAM << df << endl;
+		RETHROW_DEVFAILED(df, "TANGO_DEVICE_ERROR",
+						string(df.errors[0].desc).c_str(),
+						"Ufxc::read_threshold_high_i");
+	}
+}
 
 }	//	namespace
