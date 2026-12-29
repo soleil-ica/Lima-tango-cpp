@@ -72,7 +72,7 @@ namespace Ufxc_ns
         
         
     protected://- [yat4tango::DeviceTask implementation]
-        virtual void process_message( yat::Message& msg ) throw (Tango::DevFailed);
+        void process_message( yat::Message& msg ) override;
         
     private:
 

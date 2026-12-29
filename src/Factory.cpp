@@ -969,22 +969,9 @@ CtControl* ControlFactory::create_control(const std::string& detector_type)
 #ifdef UFXC_ENABLED
         if (detector_type == "Ufxc")
         {
-            std::string   ufxc_model        = "U2C";
-            unsigned long pixel_depth       = 14;
-            std::string   config_ip_address = "127.0.0.1";
-            unsigned long config_port       = 0;
-            std::string   SFP1_ip_address   = "127.0.0.1";
-            unsigned long SFP1_port         = 0;
-            std::string   SFP2_ip_address   = "127.0.0.1";
-            unsigned long SFP2_port         = 0;
-            std::string   SFP3_ip_address   = "127.0.0.1";
-            unsigned long SFP3_port         = 0;
-            unsigned long timeout           = 0;
-            unsigned long SFP_MTU           = 1500;
-            std::string   counting_mode     = "DEFAULT";
-
             if (!ControlFactory::m_is_created)
             {
+                unsigned long pixel_depth = 14;
                 // generic device properties
                 {
                     // get the generic device name
@@ -1009,46 +996,66 @@ CtControl* ControlFactory::create_control(const std::string& detector_type)
                     iss >> pixel_depth;
                 }
 
-                // specific device properties
+                std::string ufxc_model = "U2C";
+                std::string config_ip_address;
+                unsigned long config_port = 0;
+                unsigned long timeout = 0;
+                unsigned long sfp_mtu = 1500;
+                std::string counting_mode = "DEFAULT";
+                std::vector<std::string> sfp_ip_addresses;
+                std::vector<unsigned long> sfp_ports;
+
+                Tango::Database* database = Tango::Util::instance()->get_database();
+                Tango::DbData db_data;
+                db_data.push_back(Tango::DbDatum("UfxcModel"));
+                db_data.push_back(Tango::DbDatum("SFPCount"));
+                db_data.push_back(Tango::DbDatum("ConfigIpAddress"));
+                db_data.push_back(Tango::DbDatum("ConfigPort"));
+                db_data.push_back(Tango::DbDatum("Timeout"));
+                db_data.push_back(Tango::DbDatum("SFPMTU"));
+                db_data.push_back(Tango::DbDatum("MemorizedCountingMode"));
+                database->get_device_property(m_device_name_specific, db_data);
+
+                db_data[0] >> ufxc_model;
+                Tango::DevUShort sfp_count = ufxc_model == "U8DEM" ? 3 : 1;
+                if (!db_data[1].is_empty())
                 {
-                    Tango::DbData db_data;
-                    db_data.push_back(Tango::DbDatum("ConfigIpAddress"));
-                    db_data.push_back(Tango::DbDatum("ConfigPort"));
-                    db_data.push_back(Tango::DbDatum("SFP1IpAddress"));
-                    db_data.push_back(Tango::DbDatum("SFP1Port"));
-                    db_data.push_back(Tango::DbDatum("SFP2IpAddress"));
-                    db_data.push_back(Tango::DbDatum("SFP2Port"));
-                    db_data.push_back(Tango::DbDatum("SFP3IpAddress"));
-                    db_data.push_back(Tango::DbDatum("SFP3Port"));
-                    db_data.push_back(Tango::DbDatum("Timeout"));
-                    db_data.push_back(Tango::DbDatum("SFPMTU"));
-                    db_data.push_back(Tango::DbDatum("MemorizedCountingMode"));
-                    db_data.push_back(Tango::DbDatum("UfxcModel"));
-                    
-                    (Tango::Util::instance()->get_database())->get_device_property(m_device_name_specific, db_data);
-                    
-                    int prop_index = 0;
-                    
-                    db_data[prop_index++] >> config_ip_address;
-                    db_data[prop_index++] >> config_port;
-                    db_data[prop_index++] >> SFP1_ip_address;
-                    db_data[prop_index++] >> SFP1_port;
-                    db_data[prop_index++] >> SFP2_ip_address;
-                    db_data[prop_index++] >> SFP2_port;
-                    db_data[prop_index++] >> SFP3_ip_address;
-                    db_data[prop_index++] >> SFP3_port;
-                    db_data[prop_index++] >> timeout;
-                    db_data[prop_index++] >> SFP_MTU;
-                    db_data[prop_index++] >> counting_mode;
-                    db_data[prop_index++] >> ufxc_model;
+                    if (!(db_data[1] >> sfp_count) || sfp_count == 0)
+                        throw LIMA_HW_EXC(Error, "Invalid Ufxc SFPCount property: set a positive number of SFP links");
                 }
+                db_data[2] >> config_ip_address;
+                db_data[3] >> config_port;
+                db_data[4] >> timeout;
+                db_data[5] >> sfp_mtu;
+                db_data[6] >> counting_mode;
+
+                db_data.clear();
+                for (unsigned long i = 0; i < sfp_count; ++i)
+                {
+                    const std::string prefix = "SFP" + std::to_string(i + 1);
+                    db_data.push_back(Tango::DbDatum(prefix + "IpAddress"));
+                    db_data.push_back(Tango::DbDatum(prefix + "Port"));
+                }
+                database->get_device_property(m_device_name_specific, db_data);
+
+                bool incomplete_configuration = config_ip_address.empty() || config_port == 0;
+                for (unsigned long i = 0; i < sfp_count; ++i)
+                {
+                    std::string sfp_ip_address;
+                    unsigned long sfp_port = 0;
+                    db_data[2 * i] >> sfp_ip_address;
+                    db_data[2 * i + 1] >> sfp_port;
+                    incomplete_configuration |= sfp_ip_address.empty() || sfp_port == 0;
+                    sfp_ip_addresses.push_back(sfp_ip_address);
+                    sfp_ports.push_back(sfp_port);
+                }
+                if (incomplete_configuration)
+                    throw LIMA_HW_EXC(Error, "Ufxc network configuration is incomplete: set ConfigIpAddress, ConfigPort and the SFP addresses and ports before restarting");
 
                 m_camera = static_cast<void*> (new Ufxc::Camera(ufxc_model,
                                                                 config_ip_address, config_port,
-                                                                SFP1_ip_address, SFP1_port,
-                                                                SFP2_ip_address, SFP2_port,
-                                                                SFP3_ip_address, SFP3_port,
-                                                                SFP_MTU,
+                                                                sfp_ip_addresses, sfp_ports,
+                                                                sfp_mtu,
                                                                 timeout,
                                                                 pixel_depth,
                                                                 counting_mode));
